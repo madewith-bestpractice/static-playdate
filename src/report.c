@@ -13,6 +13,7 @@
 #define HEARTBEAT_MS 30000
 #define HUNGRY_HEARTBEAT_MS 55000     /* while the stream is short of audio: still inside the 75 s */
 #define COUNTS_MS 60000
+#define COUNTS_RETRY_MS 10000
 #define QN 8
 
 typedef struct { char method[8]; char url[160]; char *body; int is_report; } req_t;
@@ -190,7 +191,12 @@ void report_update(void) {
         enqueue("PUT", url, strdup("{\"ts\":{\".sv\":\"timestamp\"}}"), 0);
         presence_at = tick_ms();
     }
-    if (presence_on[0] && !hungry && (!counts_at || tick_ms() - counts_at > COUNTS_MS) && nq < QN - 2) {
+    /* Counts (every station's, one GET) also while the player is off, so the
+     * dial shows them before you tune; never while tuning or short of data,
+     * when the one connection belongs to the stream. */
+    int ps = player_state();
+    int spare = ps == PL_OFF || ((ps == PL_PLAYING || ps == PL_GAP) && !hungry);
+    if (spare && (!counts_at || tick_ms() - counts_at > COUNTS_MS) && nq < QN - 2) {
         enqueue("GET", COUNTS_URL, NULL, 0);
         counts_at = tick_ms();
     }
@@ -209,6 +215,7 @@ void report_update(void) {
         int ok = cur.done == 1 && cur.status >= 200 && cur.status < 300;
         if (cur_is_report) { rstatus = ok ? 2 : 3; LOG("report: %s (HTTP %d) %.80s", ok ? "sent" : "FAILED", cur.status, cur.buf ? cur.buf : ""); }
         if (cur_is_counts && ok && cur.buf) parse_counts(cur.buf);
+        else if (cur_is_counts) counts_at = tick_ms() - (COUNTS_MS - COUNTS_RETRY_MS);   /* retry soon */
         fetch_free(&cur);
         cur_active = 0;
     }
